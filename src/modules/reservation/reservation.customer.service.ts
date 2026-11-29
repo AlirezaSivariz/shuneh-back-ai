@@ -669,14 +669,14 @@ function filterQuery(base: Record<string, unknown>, filter: Filter) {
 
 export async function listCustomerReservations(customerId: string, filter: Filter) {
   const reservations = await Reservation.find(filterQuery({ customerId }, filter)).sort({
-    startAt: filter === 'past' ? -1 : 1,
+    startAt: -1,
   }).lean();
   return batchSerializeReservations(reservations, 'customer');
 }
 
 export async function listStylistReservations(stylistId: string, filter: Filter) {
   const reservations = await Reservation.find(filterQuery({ stylistId }, filter)).sort({
-    startAt: filter === 'past' ? -1 : 1,
+    startAt: -1,
   }).lean();
   // Flag future reservations that an hours change pushed outside the stylist's
   // current working hours (computed once for the whole list).

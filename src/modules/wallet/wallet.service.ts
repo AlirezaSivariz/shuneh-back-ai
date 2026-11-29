@@ -10,7 +10,7 @@
  *  - `applyWalletChange` is the single seam future "charge wallet on booking" /
  *    "refund" / gateway-callback flows will call.
  */
-import mongoose, { Types } from 'mongoose';
+import { Types } from 'mongoose';
 import { User } from '../../models/User';
 import {
   WalletTransaction,
@@ -40,38 +40,28 @@ export async function applyWalletChange(userId: string, input: WalletChangeInput
   }
   const delta = input.type === 'credit' ? amount : -amount;
 
-  const session = await mongoose.startSession();
-  try {
-    let out: { balance: number; transaction: IWalletTransaction } | null = null;
-    await session.withTransaction(async () => {
-      const user = await User.findById(userId).session(session);
-      if (!user) throw AppError.notFound('کاربر یافت نشد', 'USER_NOT_FOUND');
-      const current = user.walletBalance ?? 0;
-      if (input.type === 'debit' && current < amount) {
-        throw AppError.badRequest('موجودی کیف پول کافی نیست', 'INSUFFICIENT_BALANCE');
-      }
-      user.walletBalance = current + delta;
-      await user.save({ session });
-      const [tx] = await WalletTransaction.create(
-        [
-          {
-            userId: user._id,
-            type: input.type,
-            amount,
-            reason: input.reason,
-            status: 'completed',
-            meta: input.meta ?? null,
-          },
-        ],
-        { session },
-      );
-      out = { balance: user.walletBalance, transaction: tx };
-    });
-    // withTransaction throws on failure, so `out` is always set on success.
-    return out!;
-  } finally {
-    await session.endSession();
+  // Balance update + ledger entry are written sequentially. MongoDB transactions
+  // require a replica set; avoiding them keeps wallet top-up/adjust working on
+  // standalone MongoDB instances as well as replica sets (Atlas).
+  const user = await User.findById(userId);
+  if (!user) throw AppError.notFound('کاربر یافت نشد', 'USER_NOT_FOUND');
+  const current = user.walletBalance ?? 0;
+  if (input.type === 'debit' && current < amount) {
+    throw AppError.badRequest('موجودی کیف پول کافی نیست', 'INSUFFICIENT_BALANCE');
   }
+  user.walletBalance = current + delta;
+  await user.save();
+  const [tx] = await WalletTransaction.create([
+    {
+      userId: user._id,
+      type: input.type,
+      amount,
+      reason: input.reason,
+      status: 'completed',
+      meta: input.meta ?? null,
+    },
+  ]);
+  return { balance: user.walletBalance, transaction: tx };
 }
 
 /** Current balance + a small summary for the wallet header/sheet. */
