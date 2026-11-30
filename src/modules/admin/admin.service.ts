@@ -47,6 +47,7 @@ import { ICancellationPolicy } from '../../models/cancellationPolicy';
 import { buildCancellationFinance } from '../finance/cancellation.service';
 import { postCustomerDebt } from '../finance/debt.service';
 import { applyWalletChange } from '../wallet/wallet.service';
+import { applyCreditChange } from '../credit/credit.service';
 import { OpeningHoursInput } from '../../utils/openingHours';
 import { nanoid } from 'nanoid';
 import { Reservation, IReservation, ReservationStatus, RESERVATION_STATUSES } from '../../models/Reservation';
@@ -1991,6 +1992,26 @@ export async function adjustUserWallet(
     reason: 'admin_adjust',
     meta: { adminId, ...(note ? { note } : {}) },
   });
+
+  // Positive wallet adjustments are also credited to Shuneh Credit so the
+  // customer can use the amount when making reservations (same as referral
+  // rewards). Credit crediting is non-fatal: it must never block the wallet
+  // change itself.
+  if (amt > 0) {
+    try {
+      await applyCreditChange(userId, {
+        amount: Math.abs(amt),
+        reason: 'admin_adjustment',
+        referenceType: 'none',
+        referenceId: null,
+        description: `شارژ کیف پول توسط ادمین +${Math.abs(amt)} تومان`,
+        metadata: { adminId },
+      });
+    } catch {
+      // Credit system may be disabled or misconfigured; wallet change stands.
+    }
+  }
+
   await audit(adminId, 'wallet.adjust', 'user', userId, {
     type,
     amount: Math.abs(amt),
