@@ -1,7 +1,7 @@
 # =========================
 # Build Stage
 # =========================
-FROM focker.ir/node:22-alpine AS builder
+FROM node:22-alpine AS builder
 
 WORKDIR /app
 
@@ -18,7 +18,7 @@ RUN npm run build
 # =========================
 # Production Stage
 # =========================
-FROM focker.ir/node:22-alpine
+FROM node:22-alpine
 
 WORKDIR /app
 
