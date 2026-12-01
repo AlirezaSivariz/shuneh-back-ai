@@ -47,7 +47,7 @@ import { ICancellationPolicy } from '../../models/cancellationPolicy';
 import { buildCancellationFinance } from '../finance/cancellation.service';
 import { postCustomerDebt } from '../finance/debt.service';
 import { applyWalletChange } from '../wallet/wallet.service';
-import { applyCreditChange } from '../credit/credit.service';
+import { applyCreditChange, getWallet } from '../credit/credit.service';
 import { OpeningHoursInput } from '../../utils/openingHours';
 import { nanoid } from 'nanoid';
 import { Reservation, IReservation, ReservationStatus, RESERVATION_STATUSES } from '../../models/Reservation';
@@ -1967,9 +1967,10 @@ export async function setSalonStatus(adminId: string, id: string, status: 'activ
 
 /**
  * Manually credit/debit a user's wallet (support tool / pre-gateway testing).
- * `amount` is a signed integer Toman: positive credits, negative debits. The
- * change is applied atomically via the wallet service (balance ↔ ledger) and
- * audited; the optional note is stored on the transaction's meta.
+ * `amount` is a signed integer Toman: positive credits both the legacy wallet
+ * and Shuneh Credit (so it is visible and spendable by the customer); negative
+ * debits only the legacy wallet. Every change is audited and a failed credit
+ * posting rolls the wallet change back.
  */
 export async function adjustUserWallet(
   adminId: string,
@@ -1986,41 +1987,56 @@ export async function adjustUserWallet(
   if (!user) throw AppError.notFound('کاربر یافت نشد', 'USER_NOT_FOUND');
 
   const type: 'credit' | 'debit' = amt > 0 ? 'credit' : 'debit';
+  const absAmount = Math.abs(amt);
   const result = await applyWalletChange(userId, {
     type,
-    amount: Math.abs(amt),
+    amount: absAmount,
     reason: 'admin_adjust',
     meta: { adminId, ...(note ? { note } : {}) },
   });
 
-  // Positive wallet adjustments are also credited to Shuneh Credit so the
-  // customer can use the amount when making reservations (same as referral
-  // rewards). Credit crediting is non-fatal: it must never block the wallet
-  // change itself.
-  if (amt > 0) {
-    try {
-      await applyCreditChange(userId, {
-        amount: Math.abs(amt),
-        reason: 'admin_adjustment',
-        referenceType: 'none',
-        referenceId: null,
-        description: `شارژ کیف پول توسط ادمین +${Math.abs(amt)} تومان`,
-        metadata: { adminId },
-      });
-    } catch {
-      // Credit system may be disabled or misconfigured; wallet change stands.
+  // A wallet top-up is also a Shuneh Credit grant: customers must see it in
+  // their credit panel and be able to spend it on bookings, exactly like a
+  // referral reward. Postings are forced so pausing automatic earning can
+  // never silently drop an admin-granted balance.
+  let credit: { balance: number };
+  try {
+    credit = amt > 0
+      ? await applyCreditChange(userId, {
+          amount: absAmount,
+          reason: 'admin_adjustment',
+          referenceType: 'none',
+          referenceId: null,
+          description: `شارژ کیف پول توسط ادمین +${absAmount} تومان`,
+          metadata: { adminId, note: note ?? null },
+          force: true,
+        })
+      : await getWallet(userId);
+  } catch (err) {
+    // Never leave the two balances out of sync: undo the wallet change if the
+    // credit posting failed, then surface the error to the admin.
+    if (amt > 0) {
+      await applyWalletChange(userId, {
+        type: 'debit',
+        amount: absAmount,
+        reason: 'admin_adjust',
+        meta: { adminId, note: 'rollback: Shuneh Credit posting failed' },
+      }).catch(() => undefined);
     }
+    throw err;
   }
 
   await audit(adminId, 'wallet.adjust', 'user', userId, {
     type,
-    amount: Math.abs(amt),
+    amount: absAmount,
     note: note ?? null,
+    creditBalance: credit.balance,
   });
   return {
     userId,
     balance: result.balance,
-    transaction: { id: String(result.transaction._id), type, amount: Math.abs(amt) },
+    creditBalance: credit.balance,
+    transaction: { id: String(result.transaction._id), type, amount: absAmount },
   };
 }
 

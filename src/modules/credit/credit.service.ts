@@ -120,6 +120,8 @@ export async function applyCreditChange(
     referenceId?: string | null;
     description: string;
     metadata?: Record<string, unknown> | null;
+    /** Manual admin/compensation postings must work even when earning is paused. */
+    force?: boolean;
   },
 ) {
   if (!Types.ObjectId.isValid(userId)) throw AppError.badRequest('شناسه‌ی نامعتبر', 'INVALID_ID');
@@ -128,9 +130,14 @@ export async function applyCreditChange(
     throw AppError.badRequest('مقدار نامعتبر است', 'INVALID_AMOUNT');
   }
 
-  const settings = await getCreditSettings();
-  if (!settings.isEnabled) {
-    throw AppError.badRequest('سیستم اعتبار غیرفعال است', 'CREDIT_SYSTEM_DISABLED');
+  // `isEnabled` pauses automatic earning (completion/review/referral). Manual
+  // adjustments — and the compensations that undo a failed posting — must
+  // always be allowed so an admin-granted balance can never disappear.
+  if (!input.force) {
+    const settings = await getCreditSettings();
+    if (!settings.isEnabled) {
+      throw AppError.badRequest('سیستم اعتبار غیرفعال است', 'CREDIT_SYSTEM_DISABLED');
+    }
   }
 
   const oid = new Types.ObjectId(userId);
@@ -141,16 +148,25 @@ export async function applyCreditChange(
       { $inc: { balance: amount, totalEarned: amount, version: 1 } },
       { upsert: true, new: true, setDefaultsOnInsert: true },
     );
-    await CreditTransaction.create({
-      userId: oid,
-      amount,
-      balanceAfter: wallet.balance,
-      reason: input.reason,
-      referenceType: (input.referenceType ?? 'none') as any,
-      referenceId: input.referenceId ? new Types.ObjectId(input.referenceId) : null,
-      description: input.description,
-      metadata: input.metadata ?? null,
-    });
+    try {
+      await CreditTransaction.create({
+        userId: oid,
+        amount,
+        balanceAfter: wallet.balance,
+        reason: input.reason,
+        referenceType: (input.referenceType ?? 'none') as any,
+        referenceId: input.referenceId ? new Types.ObjectId(input.referenceId) : null,
+        description: input.description,
+        metadata: input.metadata ?? null,
+      });
+    } catch (err) {
+      // Keep balance and ledger consistent if the ledger write fails.
+      await CreditWallet.updateOne(
+        { _id: wallet._id, version: wallet.version },
+        { $inc: { balance: -amount, totalEarned: -amount, version: 1 } },
+      ).catch(() => undefined);
+      throw err;
+    }
     return { balance: wallet.balance, totalEarned: wallet.totalEarned, totalSpent: wallet.totalSpent };
   }
 
@@ -162,16 +178,24 @@ export async function applyCreditChange(
     { $inc: { balance: -debitAmount, totalSpent: debitAmount, version: 1 } },
     { upsert: true, new: true, setDefaultsOnInsert: true },
   );
-  await CreditTransaction.create({
-    userId: oid,
-    amount,
-    balanceAfter: wallet.balance,
-    reason: input.reason,
-    referenceType: (input.referenceType ?? 'none') as any,
-    referenceId: input.referenceId ? new Types.ObjectId(input.referenceId) : null,
-    description: input.description,
-    metadata: input.metadata ?? null,
-  });
+  try {
+    await CreditTransaction.create({
+      userId: oid,
+      amount,
+      balanceAfter: wallet.balance,
+      reason: input.reason,
+      referenceType: (input.referenceType ?? 'none') as any,
+      referenceId: input.referenceId ? new Types.ObjectId(input.referenceId) : null,
+      description: input.description,
+      metadata: input.metadata ?? null,
+    });
+  } catch (err) {
+    await CreditWallet.updateOne(
+      { _id: wallet._id, version: wallet.version },
+      { $inc: { balance: debitAmount, totalSpent: -debitAmount, version: 1 } },
+    ).catch(() => undefined);
+    throw err;
+  }
   return { balance: wallet.balance, totalEarned: wallet.totalEarned, totalSpent: wallet.totalSpent };
 }
 
@@ -245,11 +269,8 @@ export async function spendCreditForReservation(
     throw AppError.badRequest('مقدار نادرست است', 'INVALID_AMOUNT');
   }
 
-  const settings = await getCreditSettings();
-  if (!settings.isEnabled) {
-    throw AppError.badRequest('سیستم اعتبار غیرفعال است', 'CREDIT_SYSTEM_DISABLED');
-  }
-
+  // Existing credit is always spendable. `isEnabled` only pauses automatic
+  // earning; pausing it must not strand balances already granted to customers.
   const oid = new Types.ObjectId(customerId);
   const wallet = await CreditWallet.findOneAndUpdate(
     { userId: oid, balance: { $gte: debitAmount } },
@@ -366,11 +387,28 @@ export async function adminAdjust(
   targetUserId: string,
   input: { amount: number; description: string },
 ) {
+  if (!Types.ObjectId.isValid(targetUserId)) {
+    throw AppError.badRequest('شناسه‌ی نامعتبر', 'INVALID_ID');
+  }
+  const amount = Math.trunc(input.amount);
+  if (!Number.isFinite(amount) || amount === 0) {
+    throw AppError.badRequest('مقدار نامعتبر است', 'INVALID_AMOUNT');
+  }
+
+  // Manual adjustments bypass the automatic-earning toggle.
+  if (amount < 0) {
+    const wallet = await CreditWallet.findOne({ userId: new Types.ObjectId(targetUserId) }).lean();
+    if (!wallet || wallet.balance < Math.abs(amount)) {
+      throw AppError.badRequest('اعتبار کافی نیست', 'INSUFFICIENT_CREDIT');
+    }
+  }
+
   return applyCreditChange(targetUserId, {
-    amount: input.amount,
+    amount,
     reason: 'admin_adjustment',
     description: input.description,
     metadata: { adminId },
+    force: true,
   });
 }
 
@@ -379,32 +417,44 @@ export async function adminListUsers(page = 1, limit = 20, search?: string) {
   const l = Math.min(100, Math.max(1, Math.floor(limit) || 20));
   const skip = (p - 1) * l;
 
-  const matchStage: Record<string, unknown> = {};
-  if (search) {
-    const escaped = search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    matchStage['user.phone'] = { $regex: escaped, $options: 'i' };
-  }
-
+  // Start from USERS, not CreditWallet. Customers can legitimately have no
+  // wallet yet (balance 0); they still need to be adjustable from the admin
+  // panel. Stylists/owners are included for the existing plan-credit flow.
   const pipeline: any[] = [
     {
-      $lookup: {
-        from: 'users',
-        localField: 'userId',
-        foreignField: '_id',
-        as: 'user',
+      $match: {
+        roles: { $in: ['customer', 'stylist', 'owner'], $nin: ['admin'] },
       },
     },
-    { $unwind: '$user' },
-    { $match: { 'user.roles': { $in: ['stylist', 'owner'] } } },
+    {
+      $lookup: {
+        from: 'creditwallets',
+        localField: '_id',
+        foreignField: 'userId',
+        as: 'creditWallet',
+      },
+    },
+    { $unwind: { path: '$creditWallet', preserveNullAndEmptyArrays: true } },
   ];
 
   if (search) {
     const escaped = search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    pipeline.push({ $match: { 'user.phone': { $regex: escaped, $options: 'i' } } });
+    const rx = { $regex: escaped, $options: 'i' };
+    pipeline.push({
+      $match: {
+        $or: [
+          { phone: rx },
+          { firstName: rx },
+          { lastName: rx },
+          { username: rx },
+          { referralCode: rx },
+        ],
+      },
+    });
   }
 
   const countPipeline = [...pipeline, { $count: 'total' }];
-  const countResult = await CreditWallet.aggregate(countPipeline);
+  const countResult = await User.aggregate(countPipeline);
   const total = countResult[0]?.total ?? 0;
 
   pipeline.push(
@@ -415,23 +465,24 @@ export async function adminListUsers(page = 1, limit = 20, search?: string) {
       $project: {
         _id: 0,
         id: { $toString: '$_id' },
-        userId: { $toString: '$userId' },
-        balance: 1,
-        totalEarned: 1,
-        totalSpent: 1,
-        userPhone: '$user.phone',
+        userId: { $toString: '$_id' },
+        balance: { $ifNull: ['$creditWallet.balance', 0] },
+        totalEarned: { $ifNull: ['$creditWallet.totalEarned', 0] },
+        totalSpent: { $ifNull: ['$creditWallet.totalSpent', 0] },
+        userPhone: { $ifNull: ['$phone', ''] },
         userName: {
           $cond: [
-            { $or: [{ $eq: ['$user.firstName', null] }, { $eq: ['$user.firstName', ''] }] },
-            '$user.phone',
-            { $concat: [{ $ifNull: ['$user.firstName', ''] }, ' ', { $ifNull: ['$user.lastName', ''] }] },
+            { $or: [{ $eq: ['$firstName', null] }, { $eq: ['$firstName', ''] }] },
+            { $ifNull: ['$phone', ''] },
+            { $concat: [{ $ifNull: ['$firstName', ''] }, ' ', { $ifNull: ['$lastName', ''] }] },
           ],
         },
+        roles: { $ifNull: ['$roles', []] },
       },
     },
   );
 
-  const items = await CreditWallet.aggregate(pipeline);
+  const items = await User.aggregate(pipeline);
   return { items, page: p, limit: l, total, totalPages: Math.ceil(total / l) };
 }
 

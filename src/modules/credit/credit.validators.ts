@@ -31,7 +31,9 @@ export const creditSettingsUpdateSchema = {
 
 export const adminCreditAdjustSchema = {
   body: z.object({
-    amount: z.number().int().min(1),
+    // Signed Toman: positive grants credit, negative deducts it (balance-guarded
+    // in the service). Zero is meaningless.
+    amount: z.number().int().refine((v) => v !== 0, 'مقدار نمی‌تواند صفر باشد'),
     description: z.string().trim().min(1).max(500),
   }),
   params: z.object({ id: objectId }),

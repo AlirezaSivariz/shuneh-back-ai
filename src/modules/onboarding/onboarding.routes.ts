@@ -76,8 +76,9 @@ meRouter.get('/wallet', asyncHandler(walletController.getWallet));
 meRouter.get('/wallet/transactions', validate(walletTxListSchema), asyncHandler(walletController.listTransactions));
 meRouter.post('/wallet/topup', validate(topupSchema), asyncHandler(walletController.topup));
 
-// ── Credit (stylist; own credit only) ──
+// ── Credit (all roles; own credit wallet) ──
 meRouter.get('/credits', asyncHandler(creditController.getWallet));
+meRouter.get('/credits/settings', asyncHandler(creditController.getPublicSettings));
 meRouter.get('/credits/history', validate(walletQuerySchema), asyncHandler(creditController.listTransactions));
 meRouter.post('/credits/purchase-plan', validate(planPurchaseSchema), asyncHandler(creditController.purchasePlan));
 
