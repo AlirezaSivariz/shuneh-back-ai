@@ -55,6 +55,8 @@ import {
 } from "./modules/redirect/redirect.routes";
 import bankRoutes from "./modules/bank/bank.routes";
 import advertisementRoutes from "./modules/advertisement/advertisement.routes";
+import ownerAnnouncementRoutes from "./modules/announcements/announcement.routes";
+import publicAnnouncementRoutes from "./modules/announcements/announcement.public.routes";
 
 export function createApp(): Application {
   const app = express();
@@ -113,8 +115,10 @@ export function createApp(): Application {
   app.use("/geo", geoRoutes);
   // Mount the more specific /stylist/media before /stylist so it matches first.
   app.use("/stylist/media", mediaRoutes);
+  app.use("/stylist/announcements", ownerAnnouncementRoutes);
   app.use("/stylist", stylistRoutes);
   // Public customer-facing stylist discovery (plural path).
+  app.use("/stylists", publicAnnouncementRoutes);
   app.use("/stylists", stylistsPublicRoutes);
   app.use("/salons", salonRoutes);
   // Public SEO blog (published posts).

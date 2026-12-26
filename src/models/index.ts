@@ -15,6 +15,7 @@ export * from './CouponCustomerUsage';
 export * from './CouponRedemption';
 export * from './Advertisement';
 export * from './AdView';
+export * from './ProfileAnnouncement';
 export * from './Review';
 export * from './SupportTicket';
 export * from './ChatConversation';
