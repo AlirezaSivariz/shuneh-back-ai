@@ -1,6 +1,7 @@
 import { config } from '../config/env';
 import { completeDueReservations } from '../modules/reservation/reservation.service';
 import { releaseExpiredHolds } from '../modules/reservation/reservation.customer.service';
+import { sendDueReservationReminders } from '../modules/reservation/reservation.notifications';
 import { purgeExpiredStories } from '../modules/social/story.service';
 import { downgradeExpiredPlans, sendPlanExpiryReminders } from '../modules/plan/plan.expiry';
 import { childLogger } from '../utils/logger';
@@ -93,6 +94,14 @@ export function startScheduledJobs(): void {
   const holdTimer = setInterval(runHoldCleanup, intervalMs);
   holdTimer.unref?.();
   timers.push(holdTimer);
+
+  const runReminders = () => {
+    void sendDueReservationReminders().catch((err) => log.error({ err }, 'Reservation reminders failed'));
+  };
+  runReminders();
+  const reminderTimer = setInterval(runReminders, 60_000);
+  reminderTimer.unref?.();
+  timers.push(reminderTimer);
 
   // Expired-story cleanup (storage reclaim; read-time filter handles visibility).
   void runStoryPurge();

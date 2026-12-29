@@ -9,11 +9,13 @@
  */
 import { smsProvider } from "./sms";
 import type { SettlementStatus } from "../models/StylistSettlement";
-import { toJalaliLabel } from "./jalali";
+import { toJalaliLabel, toPersianDigits } from "./jalali";
 
 const SITE_URL = "https://shuneh.ir";
 
 export interface NotificationService {
+  reservationReminder(phone: string, info: { startTime: string; audience: "customer" | "stylist" }): Promise<void>;
+  firstStylistReservation(phone: string, firstName?: string | null): Promise<void>;
   /** Tell the stylist a new reservation was booked. */
   reservationCreated(
     phone: string,
@@ -108,6 +110,23 @@ async function safeSend(phone: string, message: string, event: string) {
 }
 
 class SmsNotificationService implements NotificationService {
+  async reservationReminder(phone: string, { startTime, audience }: { startTime: string; audience: "customer" | "stylist" }) {
+    const time = toPersianDigits(startTime);
+    const message = audience === "customer"
+      ? `یادت نره‌ها! ساعت ${time} وقتشه یه کم به خودت برسی ✨ متخصصت منتظرته. جزئیات توی پنل شونه‌ست.`
+      : `هنرمند، آماده‌ای؟ 😎 ساعت ${time} مشتریت میاد تا با هنر دستت خوشگل‌تر بشه. جزئیات توی پنلته.`;
+    await safeSend(phone, message, "reservation_reminder");
+  }
+
+  async firstStylistReservation(phone: string, firstName?: string | null) {
+    const name = firstName?.trim();
+    await safeSend(
+      phone,
+      `${name ? `${name} جان` : "هنرمند عزیز"}، اولین رزروت توی شونه مبارک! 🎉 خوشحالیم که توی این شروع کنارتیم. به امید کلی نوبت خوب و مشتری راضی!`,
+      "stylist_first_reservation",
+    );
+  }
+
   async reservationCreated(
     phone: string,
     info: {

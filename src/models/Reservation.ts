@@ -92,6 +92,7 @@ export interface IReservation extends Document {
   endTime: string; // HH:mm (Iran wall clock)
   /** Absolute UTC instants derived from date + start/endTime in Iran time. */
   startAt: Date;
+  reminderClaimedFor?: Date;
   endAt: Date;
   /** Total snapshot price of the booking (GROSS — sum of items[].price). */
   price?: number;
@@ -236,6 +237,7 @@ const reservationSchema = new Schema<IReservation>(
     startTime: { type: String, required: true },
     endTime: { type: String, required: true },
     startAt: { type: Date, required: true },
+    reminderClaimedFor: { type: Date },
     endAt: { type: Date, required: true },
     price: { type: Number, min: 0 },
     discountCode: { type: String, default: null },
@@ -373,6 +375,7 @@ reservationSchema.pre('validate', function (next) {
 
 // Helps the auto-complete bulk query (status + endAt range).
 reservationSchema.index({ status: 1, endAt: 1 });
+reservationSchema.index({ status: 1, startAt: 1 });
 // Helps the quick-rebook aggregation (a customer's completed history).
 reservationSchema.index({ customerId: 1, status: 1 });
 // Availability lookups filter by stylist + exact/range day + status — without

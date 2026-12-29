@@ -29,6 +29,7 @@ import {
 import { config } from '../../config/env';
 import { Tip } from '../../models/Tip';
 import { notificationService } from '../../utils/notification';
+import { celebrateFirstStylistReservation } from './reservation.notifications';
 import { paymentProvider } from '../../utils/payment';
 import {
   resolveCancellationPolicy,
@@ -542,7 +543,7 @@ async function sendReservationCreatedNotifications(reservation: IReservation): P
   const date = reservation.date.toISOString().slice(0, 10);
   const { startTime } = reservation;
   const [stylistUser, customerUser] = await Promise.all([
-    User.findById(reservation.stylistId).select('phone').lean(),
+    User.findById(reservation.stylistId).select('phone firstName').lean(),
     User.findById(reservation.customerId).select('phone').lean(),
   ]);
   if (stylistUser?.phone) {
@@ -552,6 +553,10 @@ async function sendReservationCreatedNotifications(reservation: IReservation): P
       audience: 'stylist',
       hasNote: !!reservation.customerNote,
     });
+    void celebrateFirstStylistReservation(reservation, {
+      phone: stylistUser.phone,
+      firstName: stylistUser.firstName,
+    }).catch(() => undefined);
   }
   if (customerUser?.phone) {
     void notificationService.reservationCreated(customerUser.phone, {

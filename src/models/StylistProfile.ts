@@ -92,6 +92,7 @@ export interface IPayoutInfo {
 
 export interface IStylistProfile extends Document {
   userId: Types.ObjectId;
+  firstReservationSmsClaimedAt?: Date;
   username?: string;
   workplaceType?: WorkplaceType;
   freelance?: IFreelanceInfo;
@@ -190,6 +191,7 @@ const geoPointSchema = new Schema<GeoPoint>(
 const stylistProfileSchema = new Schema<IStylistProfile>(
   {
     userId: { type: Schema.Types.ObjectId, ref: 'User', required: true, unique: true, index: true },
+    firstReservationSmsClaimedAt: { type: Date },
     username: { type: String, unique: true, sparse: true, trim: true },
     workplaceType: { type: String, enum: ['freelance', 'salon'] },
     freelance: {
