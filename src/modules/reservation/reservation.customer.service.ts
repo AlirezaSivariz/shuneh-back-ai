@@ -1261,7 +1261,7 @@ async function serializeReservation(
     Service.find({ _id: { $in: ids } }).select('name durationMin').lean(),
     User.findById(r.stylistId).select('firstName lastName profilePhoto phone').lean(),
     viewer === 'stylist'
-      ? User.findById(r.customerId).select('firstName lastName phone').lean()
+      ? User.findById(r.customerId).select('firstName lastName profilePhoto phone').lean()
       : Promise.resolve(null),
     r.salonId ? Salon.findById(r.salonId).select('name address').lean() : Promise.resolve(null),
     Tip.findOne({ reservationId: r._id }).select('amount status').lean(),
@@ -1319,6 +1319,7 @@ async function serializeReservation(
         ? {
             id: String(r.customerId),
             fullName: `${customer.firstName ?? ''} ${customer.lastName ?? ''}`.trim() || 'مشتری',
+            profilePhoto: customer.profilePhoto ? storageProvider.getUrl(customer.profilePhoto) : null,
             phone: (customer as { phone?: string }).phone ?? null,
           }
         : null,
@@ -1448,6 +1449,7 @@ function resolveFromMaps(
         ? {
             id: String(r.customerId),
             fullName: `${customerUser.firstName ?? ''} ${customerUser.lastName ?? ''}`.trim() || 'مشتری',
+            profilePhoto: customerUser.profilePhoto ? storageProvider.getUrl(customerUser.profilePhoto) : null,
             phone: customerUser.phone ?? null,
           }
         : null,
