@@ -6,6 +6,7 @@ import { User } from '../../models/User';
 import { AppError } from '../../utils/AppError';
 import { notificationService } from '../../utils/notification';
 import { storageProvider } from '../../utils/storage';
+import { CONTACT_NUMBER_BLOCKED, CONTACT_NUMBER_WARNING, containsContactNumber, contactNumberFragment } from './contactNumber';
 
 interface ChatPeerResponse {
   id: string;
@@ -293,6 +294,27 @@ export async function sendMessage(
 
   if (!text && !hasImage) {
     throw AppError.badRequest('متن یا عکس الزامی است', 'EMPTY_MESSAGE');
+  }
+
+  if (containsContactNumber(text)) {
+    throw AppError.badRequest(CONTACT_NUMBER_WARNING, CONTACT_NUMBER_BLOCKED);
+  }
+  let fragment = contactNumberFragment(text);
+  if (fragment) {
+    const recent = await ChatMessage.find({
+      conversationId: conv._id,
+      createdAt: { $gte: new Date(Date.now() - 2 * 60_000) },
+    }).sort({ createdAt: -1, _id: -1 }).limit(14).select('senderId text').lean();
+    for (const previous of recent) {
+      if (String(previous.senderId) !== userId) break;
+      const part = contactNumberFragment(previous.text ?? '');
+      if (!part || fragment.startsWith('+')) break;
+      fragment = part + fragment;
+      if (fragment.length > 17) break;
+      if (containsContactNumber(fragment)) {
+        throw AppError.badRequest(CONTACT_NUMBER_WARNING, CONTACT_NUMBER_BLOCKED);
+      }
+    }
   }
 
   let imageKey: string | undefined;
