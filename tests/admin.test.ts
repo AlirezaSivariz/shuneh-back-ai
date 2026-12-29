@@ -71,6 +71,7 @@ describe("Admin area", () => {
     const reads = [
       "/admin/reports",
       "/admin/users",
+      "/admin/users/stylists.xlsx",
       "/admin/reservations",
       "/admin/salons",
       "/admin/stylists",
@@ -110,6 +111,27 @@ describe("Admin area", () => {
 
   // ─────────────────────────── 2) Global read views ───────────────────────────
   describe("global read views", () => {
+    it("downloads a private Excel workbook for stylist contacts", async () => {
+      const admin = await createAdmin();
+      await createStylist();
+      const res = await api()
+        .get("/admin/users/stylists.xlsx")
+        .set(...auth(admin.token))
+        .buffer(true)
+        .parse((response, done) => {
+          const chunks: Buffer[] = [];
+          response.on("data", (chunk: Buffer) => chunks.push(chunk));
+          response.on("end", () => done(null, Buffer.concat(chunks)));
+          response.on("error", done);
+        });
+
+      expect(res.status).toBe(200);
+      expect(res.headers["content-type"]).toBe("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+      expect(res.headers["content-disposition"]).toContain('filename="stylists.xlsx"');
+      expect(res.headers["cache-control"]).toContain("no-store");
+      expect(res.body.subarray(0, 4)).toEqual(Buffer.from([0x50, 0x4b, 0x03, 0x04]));
+    });
+
     it("GET /admin/reports returns non-zero totals over seeded data", async () => {
       const admin = await createAdmin();
       const stylist = await createStylist();

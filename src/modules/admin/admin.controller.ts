@@ -18,6 +18,12 @@ export async function listUsers(req: Request, res: Response): Promise<void> {
   sendSuccess(res, result);
 }
 
+export async function exportStylistContacts(_req: Request, res: Response): Promise<void> {
+  const workbook = await service.exportStylistContacts();
+  res.set('Cache-Control', 'private, no-store');
+  res.attachment('stylists.xlsx').send(workbook);
+}
+
 export async function getUser(req: Request, res: Response): Promise<void> {
   sendSuccess(res, await service.getUser(req.params.id));
 }

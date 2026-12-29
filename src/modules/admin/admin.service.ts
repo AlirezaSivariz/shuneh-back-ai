@@ -146,6 +146,34 @@ async function maybeSendMessage(
 
 // ───────────────────────── users ─────────────────────────
 
+export async function exportStylistContacts(): Promise<Buffer> {
+  const [stylists, { default: writeExcelFile }] = await Promise.all([
+    User.find({ roles: 'stylist' })
+      .select('firstName lastName phone -_id')
+      .sort({ _id: 1 })
+      .lean(),
+    import('write-excel-file/node'),
+  ]);
+  return writeExcelFile(
+    [
+      [
+        { value: 'نام و نام خانوادگی', fontWeight: 'bold' },
+        { value: 'شماره تماس', fontWeight: 'bold' },
+      ],
+      ...stylists.map((stylist) => [
+        { value: fullName(stylist) ?? '', type: String },
+        { value: stylist.phone, type: String },
+      ]),
+    ],
+    {
+      sheet: 'متخصص‌ها',
+      rightToLeft: true,
+      stickyRowsCount: 1,
+      columns: [{ width: 34 }, { width: 20 }],
+    },
+  ).toBuffer();
+}
+
 export async function listUsers(filter: { role?: Role; search?: string } & PageQuery) {
   const { page, limit, skip } = paginate(filter);
   const q: Record<string, unknown> = {};
