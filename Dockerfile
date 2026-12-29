@@ -7,9 +7,7 @@ WORKDIR /app
 
 COPY package*.json ./
 
-# استفاده از میرور npm ایران
-RUN npm config set registry https://package-mirror.liara.ir/repository/npm/ \
-    && npm install
+RUN npm install --registry=https://registry.npmjs.org/
 
 COPY . .
 
