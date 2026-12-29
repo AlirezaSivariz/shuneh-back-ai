@@ -72,6 +72,7 @@ describe("Admin area", () => {
       "/admin/reports",
       "/admin/users",
       "/admin/users/stylists.xlsx",
+      "/admin/users/customers.xlsx",
       "/admin/reservations",
       "/admin/salons",
       "/admin/stylists",

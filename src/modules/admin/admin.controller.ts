@@ -19,9 +19,15 @@ export async function listUsers(req: Request, res: Response): Promise<void> {
 }
 
 export async function exportStylistContacts(_req: Request, res: Response): Promise<void> {
-  const workbook = await service.exportStylistContacts();
+  const workbook = await service.exportUserContacts('stylist');
   res.set('Cache-Control', 'private, no-store');
   res.attachment('stylists.xlsx').send(workbook);
+}
+
+export async function exportCustomerContacts(_req: Request, res: Response): Promise<void> {
+  const workbook = await service.exportUserContacts('customer');
+  res.set('Cache-Control', 'private, no-store');
+  res.attachment('customers.xlsx').send(workbook);
 }
 
 export async function getUser(req: Request, res: Response): Promise<void> {

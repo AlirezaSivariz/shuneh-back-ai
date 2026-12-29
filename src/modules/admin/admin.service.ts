@@ -10,6 +10,7 @@
  */
 import { Types } from 'mongoose';
 import { User, Role, ROLES } from '../../models/User';
+import { SEED_COMMUNITY_USERS } from '../../seed/community.data';
 import {
   StylistProfile,
   IStylistProfile,
@@ -146,9 +147,12 @@ async function maybeSendMessage(
 
 // ───────────────────────── users ─────────────────────────
 
-export async function exportStylistContacts(): Promise<Buffer> {
-  const [stylists, { default: writeExcelFile }] = await Promise.all([
-    User.find({ roles: 'stylist' })
+export async function exportUserContacts(role: 'stylist' | 'customer'): Promise<Buffer> {
+  const filter = role === 'customer'
+    ? { roles: role, phone: { $nin: SEED_COMMUNITY_USERS.map((user) => user.phone) } }
+    : { roles: role };
+  const [users, { default: writeExcelFile }] = await Promise.all([
+    User.find(filter)
       .select('firstName lastName phone -_id')
       .sort({ _id: 1 })
       .lean(),
@@ -160,13 +164,13 @@ export async function exportStylistContacts(): Promise<Buffer> {
         { value: 'نام و نام خانوادگی', fontWeight: 'bold' },
         { value: 'شماره تماس', fontWeight: 'bold' },
       ],
-      ...stylists.map((stylist) => [
-        { value: fullName(stylist) ?? '', type: String },
-        { value: stylist.phone, type: String },
+      ...users.map((user) => [
+        { value: fullName(user) ?? '', type: String },
+        { value: user.phone, type: String },
       ]),
     ],
     {
-      sheet: 'متخصص‌ها',
+      sheet: role === 'stylist' ? 'متخصص‌ها' : 'مشتری‌ها',
       rightToLeft: true,
       stickyRowsCount: 1,
       columns: [{ width: 34 }, { width: 20 }],
