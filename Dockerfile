@@ -14,6 +14,7 @@ RUN npm config set registry https://package-mirror.liara.ir/repository/npm/ \
 COPY . .
 
 RUN npm run build
+RUN npm prune --omit=dev --ignore-scripts --offline --no-audit --no-fund
 
 # =========================
 # Production Stage
@@ -24,12 +25,8 @@ WORKDIR /app
 
 ENV NODE_ENV=production
 
-COPY package*.json ./
-
-RUN npm config set registry https://package-mirror.liara.ir/repository/npm/ \
-    && npm install --omit=dev \
-    && npm cache clean --force
-
+COPY --from=builder /app/package.json ./package.json
+COPY --from=builder /app/node_modules ./node_modules
 COPY --from=builder /app/dist ./dist
 
 # اگر داری
