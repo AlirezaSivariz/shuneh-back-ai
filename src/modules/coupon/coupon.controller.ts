@@ -2,11 +2,16 @@ import { Request, Response } from 'express';
 import * as service from './coupon.service';
 import * as discountService from '../discount/discount.service';
 import { sendSuccess } from '../../utils/response';
+import { previewCouponSms } from './coupon.sms';
 
 // ── Admin ──
 export async function create(req: Request, res: Response): Promise<void> {
   const coupon = await service.createCoupon(req.user!.id, req.body);
   sendSuccess(res, { coupon }, 201);
+}
+
+export async function smsPreview(req: Request, res: Response): Promise<void> {
+  sendSuccess(res, await previewCouponSms(req.body));
 }
 
 export async function list(req: Request, res: Response): Promise<void> {

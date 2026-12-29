@@ -40,7 +40,7 @@ const dateOrderOk = (b: Body) =>
 
 export const createCouponSchema = {
   body: z
-    .object(baseFields)
+    .object({ ...baseFields, sendSms: z.boolean().optional() })
     .refine(percentOk, { message: 'درصد تخفیف باید بین ۱ تا ۱۰۰ باشد', path: ['value'] })
     .refine(dateOrderOk, { message: 'تاریخ شروع باید قبل از تاریخ پایان باشد', path: ['validUntil'] }),
 };

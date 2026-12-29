@@ -10,8 +10,10 @@ const log = childLogger({ module: 'sms' });
 export interface SmsMeta {
   /** Business event label, e.g. 'reservation_created', 'salon_invite'. */
   event?: string;
+  singleAttempt?: boolean;
 }
 
+export type SmsSendResult = 'accepted' | 'failed' | 'unknown';
 /**
  * SMS / OTP gateway abstraction. Selected via SMS_DRIVER.
  *
@@ -25,7 +27,7 @@ export interface SmsProvider {
   /** Ask the gateway whether a code is valid. true = correct (and not expired). */
   verifyOtp(phone: string, code: string): Promise<boolean>;
   /** Generic transactional SMS (best-effort; used by NotificationService). */
-  send(phone: string, message: string, meta?: SmsMeta): Promise<void>;
+  send(phone: string, message: string, meta?: SmsMeta): Promise<SmsSendResult | void>;
 }
 
 /** Persist a notification-SMS delivery record (best-effort; never throws). */
@@ -121,14 +123,16 @@ export class LimoSmsProvider implements SmsProvider {
   private async post(
     path: string,
     body: Record<string, unknown>,
+    maxAttempts = 12,
   ): Promise<{ status: number; raw: string; parsed: LimoResponse }> {
     const lastErr: Error[] = [];
-    for (let attempt = 1; attempt <= 12; attempt++) {
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       try {
         const res = await fetch(`${this.base}${path}`, {
           method: 'POST',
           headers: this.headers(),
           body: JSON.stringify(body),
+          ...(maxAttempts === 1 ? { signal: AbortSignal.timeout(10_000) } : {}),
         });
         const raw = await res.text().catch(() => '');
         let json: Record<string, unknown> = {};
@@ -143,7 +147,7 @@ export class LimoSmsProvider implements SmsProvider {
         return { status: res.status, raw, parsed: { success, message, messageId } };
       } catch (err) {
         lastErr.push(err as Error);
-        if (attempt < 12) await new Promise((r) => setTimeout(r, attempt * 500));
+        if (attempt < maxAttempts) await new Promise((r) => setTimeout(r, attempt * 500));
       }
     }
     throw lastErr[lastErr.length - 1];
@@ -197,7 +201,7 @@ export class LimoSmsProvider implements SmsProvider {
    * not break the domain operation. Logs the gateway's MessageId on success and
    * its real Message on failure, so delivery can be traced later.
    */
-  async send(phone: string, message: string, meta?: SmsMeta): Promise<void> {
+  async send(phone: string, message: string, meta?: SmsMeta): Promise<SmsSendResult> {
     const mobile = toLimoMobile(phone);
     const event = meta?.event ?? 'notification';
     const masked = maskMobile(mobile);
@@ -210,7 +214,7 @@ export class LimoSmsProvider implements SmsProvider {
         success: false,
         error: 'sender/apikey not configured',
       });
-      return;
+      return 'failed';
     }
     try {
       const { status, raw, parsed } = await this.post('/sendsms', {
@@ -220,7 +224,7 @@ export class LimoSmsProvider implements SmsProvider {
         // SendTimeSpan (omitted) means "send immediately".
         MobileNumber: [mobile],
         SendToBlocksNumber: false,
-      });
+      }, meta?.singleAttempt ? 1 : undefined);
       const ok = status >= 200 && status < 300 && parsed.success === true;
       if (ok) {
         log.info({ event, mobile: masked, http: status, messageId: parsed.messageId }, 'LimoSMS sendsms success');
@@ -235,6 +239,11 @@ export class LimoSmsProvider implements SmsProvider {
         messageId: ok ? parsed.messageId : null,
         error: ok ? null : parsed.message ?? raw.slice(0, 200) ?? `http ${status}`,
       });
+      if (ok) return 'accepted';
+      if (status >= 500 || (status >= 200 && status < 300 && parsed.success === undefined)) {
+        return 'unknown';
+      }
+      return 'failed';
     } catch (err) {
       log.error({ event, mobile: masked, err }, 'LimoSMS sendsms failed');
       await recordSmsLog({
@@ -244,6 +253,7 @@ export class LimoSmsProvider implements SmsProvider {
         success: false,
         error: (err as Error).message,
       });
+      return 'unknown';
     }
   }
 }

@@ -18,6 +18,7 @@ import {
 } from '../../models/Coupon';
 import { CouponRedemption } from '../../models/CouponRedemption';
 import { CouponCustomerUsage } from '../../models/CouponCustomerUsage';
+import { CouponSmsDelivery, type CouponSmsState } from '../../models/CouponSmsDelivery';
 import { Reservation } from '../../models/Reservation';
 import { Service } from '../../models/Service';
 import { ServiceCategory } from '../../models/ServiceCategory';
@@ -25,6 +26,7 @@ import { StylistProfile } from '../../models/StylistProfile';
 import { AuditLog } from '../../models/AuditLog';
 import { AppError } from '../../utils/AppError';
 import { calculateDeposit } from '../finance/finance.service';
+import { couponSmsAvailable } from './coupon.sms';
 
 interface PricedItem {
   serviceId: Types.ObjectId | string;
@@ -48,6 +50,7 @@ interface CouponInput {
   categoryIds?: string[];
   stylistIds?: string[];
   isActive?: boolean;
+  sendSms?: boolean;
 }
 
 const dateOnly = (d: Date | null) => (d ? d.toISOString().slice(0, 10) : null);
@@ -88,8 +91,21 @@ const EMPTY_STATS: CouponStats = {
   totalFunding: 0,
 };
 
+function couponSmsStatus(coupon: ICoupon, now = new Date()) {
+  if (coupon.smsFinishedAt) return 'finished';
+  if (!coupon.isActive) return 'paused';
+  if (coupon.validUntil && coupon.validUntil < now) return 'expired';
+  if (coupon.usageLimit != null && coupon.usageCount >= coupon.usageLimit) return 'exhausted';
+  if (coupon.validFrom && coupon.validFrom > now) return 'scheduled';
+  return 'queued';
+}
+
 /** Admin DTO. */
-export function serializeCoupon(c: ICoupon, stats: CouponStats = EMPTY_STATS) {
+export function serializeCoupon(
+  c: ICoupon,
+  stats: CouponStats = EMPTY_STATS,
+  smsCounts: Partial<Record<CouponSmsState, number>> = {},
+) {
   return {
     id: String(c._id),
     code: c.code,
@@ -113,6 +129,12 @@ export function serializeCoupon(c: ICoupon, stats: CouponStats = EMPTY_STATS) {
     createdAt: c.createdAt,
     updatedAt: c.updatedAt,
     stats,
+    sms: c.smsQueuedAt ? {
+      status: couponSmsStatus(c),
+      accepted: smsCounts.accepted ?? 0,
+      failed: smsCounts.failed ?? 0,
+      unknown: smsCounts.unknown ?? 0,
+    } : null,
   };
 }
 
@@ -158,6 +180,14 @@ async function assertReferences(categoryIds: string[], stylistIds: string[]) {
 
 export async function createCoupon(adminId: string, data: CouponInput) {
   validateInput(data);
+  const now = new Date();
+  const validUntil = endOfDay(data.validUntil);
+  if (data.sendSms && (data.isActive === false || (validUntil && validUntil < now))) {
+    throw AppError.badRequest('پیامک فقط برای کد تخفیف فعال و منقضی‌نشده قابل ارسال است.', 'COUPON_SMS_INACTIVE');
+  }
+  if (data.sendSms && !couponSmsAvailable()) {
+    throw AppError.badRequest('سرویس ارسال پیامک فعال نیست.', 'COUPON_SMS_UNAVAILABLE');
+  }
   const code = data.code!.trim();
   const codeLower = code.toLowerCase();
   const exists = await Coupon.findOne({ codeLower }).select('_id').lean();
@@ -180,7 +210,7 @@ export async function createCoupon(adminId: string, data: CouponInput) {
       maxDiscountAmount: data.maxDiscountAmount ?? null,
       minBookingAmount: data.minBookingAmount ?? 0,
       validFrom: startOfDay(data.validFrom),
-      validUntil: endOfDay(data.validUntil),
+      validUntil,
       usageLimit: data.usageLimit ?? null,
       perCustomerLimit: data.perCustomerLimit ?? null,
       newCustomersOnly: data.newCustomersOnly ?? false,
@@ -189,6 +219,7 @@ export async function createCoupon(adminId: string, data: CouponInput) {
       usageCount: 0,
       isActive: data.isActive ?? true,
       createdBy: new Types.ObjectId(adminId),
+      ...(data.sendSms ? { smsQueuedAt: now } : {}),
     });
   } catch (err) {
     if ((err as { code?: number }).code === 11000) {
@@ -202,6 +233,7 @@ export async function createCoupon(adminId: string, data: CouponInput) {
     campaign: doc.campaign,
     type: doc.type,
     value: doc.value,
+    sendSms: !!data.sendSms,
   });
   return serializeCoupon(doc);
 }
@@ -272,6 +304,19 @@ export async function listCoupons(filter: {
     },
   ]);
 
+  const campaignIds = rows.filter((coupon) => coupon.smsQueuedAt).map((coupon) => coupon._id);
+  const smsRows = campaignIds.length > 0
+    ? await CouponSmsDelivery.aggregate<{ _id: { couponId: Types.ObjectId; state: CouponSmsState }; count: number }>([
+        { $match: { couponId: { $in: campaignIds } } },
+        { $group: { _id: { couponId: '$couponId', state: '$state' }, count: { $sum: 1 } } },
+      ])
+    : [];
+  const smsByCoupon = new Map<string, Partial<Record<CouponSmsState, number>>>();
+  for (const { _id, count } of smsRows) {
+    const id = String(_id.couponId);
+    smsByCoupon.set(id, { ...smsByCoupon.get(id), [_id.state]: count });
+  }
+
   const summary = {
     totalCoupons: await Coupon.countDocuments(),
     activeCoupons: await Coupon.countDocuments({ isActive: true }),
@@ -282,7 +327,7 @@ export async function listCoupons(filter: {
   };
 
   return {
-    items: rows.map((r) => serializeCoupon(r, statsById.get(String(r._id)) ?? EMPTY_STATS)),
+    items: rows.map((r) => serializeCoupon(r, statsById.get(String(r._id)), smsByCoupon.get(String(r._id)))),
     summary,
     page,
     limit,

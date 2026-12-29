@@ -205,6 +205,7 @@ adminRouter.put(
 // ── Platform coupon management (Shuneh-funded; audited) ──
 adminRouter.get('/coupons', validate(listCouponsSchema), asyncHandler(couponController.list));
 adminRouter.post('/coupons', validate(createCouponSchema), asyncHandler(couponController.create));
+adminRouter.post('/coupons/sms-preview', validate(createCouponSchema), asyncHandler(couponController.smsPreview));
 adminRouter.patch('/coupons/:id', validate(updateCouponSchema), asyncHandler(couponController.update));
 adminRouter.patch('/coupons/:id/status', validate(setCouponStatusSchema), asyncHandler(couponController.setStatus));
 adminRouter.delete('/coupons/:id', validate(couponIdParamsSchema), asyncHandler(couponController.remove));

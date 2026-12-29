@@ -2,6 +2,7 @@ import { config } from '../config/env';
 import { completeDueReservations } from '../modules/reservation/reservation.service';
 import { releaseExpiredHolds } from '../modules/reservation/reservation.customer.service';
 import { sendDueReservationReminders } from '../modules/reservation/reservation.notifications';
+import { sendQueuedCouponSms } from '../modules/coupon/coupon.sms';
 import { purgeExpiredStories } from '../modules/social/story.service';
 import { downgradeExpiredPlans, sendPlanExpiryReminders } from '../modules/plan/plan.expiry';
 import { childLogger } from '../utils/logger';
@@ -102,6 +103,23 @@ export function startScheduledJobs(): void {
   const reminderTimer = setInterval(runReminders, 60_000);
   reminderTimer.unref?.();
   timers.push(reminderTimer);
+
+  let couponSmsRunning = false;
+  const runCouponSms = async () => {
+    if (couponSmsRunning) return;
+    couponSmsRunning = true;
+    try {
+      await sendQueuedCouponSms();
+    } catch (err) {
+      log.error({ err }, 'Coupon SMS job failed');
+    } finally {
+      couponSmsRunning = false;
+    }
+  };
+  void runCouponSms();
+  const couponSmsTimer = setInterval(runCouponSms, 60_000);
+  couponSmsTimer.unref?.();
+  timers.push(couponSmsTimer);
 
   // Expired-story cleanup (storage reclaim; read-time filter handles visibility).
   void runStoryPurge();

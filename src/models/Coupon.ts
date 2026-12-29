@@ -54,6 +54,9 @@ export interface ICoupon extends Document {
   stylistIds: Types.ObjectId[];
   usageCount: number;
   isActive: boolean;
+  smsQueuedAt?: Date | null;
+  smsLastCustomerId?: Types.ObjectId | null;
+  smsFinishedAt?: Date | null;
   createdBy: Types.ObjectId | null;
   createdAt: Date;
   updatedAt: Date;
@@ -84,6 +87,9 @@ const couponSchema = new Schema<ICoupon>(
     stylistIds: { type: [Schema.Types.ObjectId], ref: 'User', default: [] },
     usageCount: { type: Number, default: 0, min: 0 },
     isActive: { type: Boolean, default: true },
+    smsQueuedAt: { type: Date },
+    smsLastCustomerId: { type: Schema.Types.ObjectId },
+    smsFinishedAt: { type: Date },
     createdBy: { type: Schema.Types.ObjectId, ref: 'User', default: null },
   },
   { timestamps: true },
@@ -92,5 +98,6 @@ const couponSchema = new Schema<ICoupon>(
 // One code string globally (case-insensitive).
 couponSchema.index({ codeLower: 1 }, { unique: true });
 couponSchema.index({ isActive: 1, validFrom: 1, validUntil: 1 });
+couponSchema.index({ smsFinishedAt: 1, smsQueuedAt: 1 });
 
 export const Coupon = model<ICoupon>('Coupon', couponSchema);

@@ -10,7 +10,7 @@
  */
 import { Types } from 'mongoose';
 import { User, Role, ROLES } from '../../models/User';
-import { SEED_COMMUNITY_USERS } from '../../seed/community.data';
+import { customerContactFilter } from '../customer/customer.contacts';
 import {
   StylistProfile,
   IStylistProfile,
@@ -149,7 +149,7 @@ async function maybeSendMessage(
 
 export async function exportUserContacts(role: 'stylist' | 'customer'): Promise<Buffer> {
   const filter = role === 'customer'
-    ? { roles: role, phone: { $nin: SEED_COMMUNITY_USERS.map((user) => user.phone) } }
+    ? customerContactFilter()
     : { roles: role };
   const [users, { default: writeExcelFile }] = await Promise.all([
     User.find(filter)
